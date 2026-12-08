@@ -29,6 +29,7 @@ persistent ghost debtErrG(address, address, uint256) returns uint256;
 ghost mapping(address => mathint) lentG;
 ghost mapping(address => mathint) repayAskedG;
 ghost mapping(address => mathint) feePassedG;
+ghost mapping(address => mathint) protocolFeePassedG;
 ghost mapping(address => mathint) transferredInG;
 ghost mapping(address => mathint) debtOpenedG;
 ghost mapping(address => address) debtBorrowerG;
@@ -49,6 +50,7 @@ function inCVL(address vToken, uint256 repay, uint256 totalFee, uint256 protocol
     require got >= totalFee && got <= repay;
     repayAskedG[vToken] = repayAskedG[vToken] + repay;
     feePassedG[vToken] = totalFee;
+    protocolFeePassedG[vToken] = protocolFee;
     transferredInG[vToken] = transferredInG[vToken] + got;
     return got;
 }
@@ -97,8 +99,9 @@ rule flashLoanSatisfy(env e, address onBehalf, address receiver, address[] vToke
 
 /* ---------- SP-13 (Comptroller side) ---------- */
 
-/// SP-13: for a one market loan, the facet lends the amount, asks the market to take back at most amount plus fee
-/// and at least the fee, and opens debt on `onBehalf` for exactly what was not paid back
+/// SP-13: for a one market loan, the facet lends the amount, passes the market's own total and protocol fee for that
+/// amount, asks the market to take back at most amount plus fee and at least the fee, and opens debt on `onBehalf`
+/// for exactly what was not paid back
 rule flashLoanSettlesEachMarket(env e, address onBehalf, address receiver, address[] vTokens, uint256[] amounts, bytes param) {
     require vTokens.length == 1;
     address v = vTokens[0];
@@ -106,6 +109,7 @@ rule flashLoanSettlesEachMarket(env e, address onBehalf, address receiver, addre
     executeFlashLoan(e, onBehalf, receiver, vTokens, amounts, param);
     mathint fee = feePassedG[v];
     assert lentG[v] == to_mathint(amounts[0]);
+    assert fee == to_mathint(totalFeeG(v, amounts[0])) && protocolFeePassedG[v] == to_mathint(protocolFeeG(v, amounts[0]));
     assert repayAskedG[v] <= amounts[0] + fee && repayAskedG[v] >= fee;
     assert debtOpenedG[v] == amounts[0] + fee - transferredInG[v];
     assert debtOpenedG[v] > 0 => debtBorrowerG[v] == onBehalf;
