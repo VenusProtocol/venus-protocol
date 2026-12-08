@@ -49,7 +49,11 @@ contract VBep20Harness is VBep20Delegate {
     }
 
     /// @dev Same body as `seize` (VToken.sol:148), under another selector, for the same reason
-    function seizeFromCallback(address liquidator, address borrower, uint256 seizeTokens) external nonReentrant returns (uint256) {
+    function seizeFromCallback(
+        address liquidator,
+        address borrower,
+        uint256 seizeTokens
+    ) external nonReentrant returns (uint256) {
         return seizeInternal(msg.sender, liquidator, borrower, seizeTokens);
     }
 }

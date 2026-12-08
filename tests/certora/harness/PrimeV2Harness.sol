@@ -13,7 +13,17 @@ contract PrimeV2Harness is PrimeV2 {
         uint256 xvsVaultPoolId_,
         bool timeBased_,
         uint256 blocksPerYear_
-    ) PrimeV2(wrappedNativeToken, nativeMarket, xvsVault_, xvsVaultRewardToken_, xvsVaultPoolId_, timeBased_, blocksPerYear_) {}
+    )
+        PrimeV2(
+            wrappedNativeToken,
+            nativeMarket,
+            xvsVault_,
+            xvsVaultRewardToken_,
+            xvsVaultPoolId_,
+            timeBased_,
+            blocksPerYear_
+        )
+    {}
 
     function marketExists(address m) external view returns (bool) {
         return markets[m].exists;

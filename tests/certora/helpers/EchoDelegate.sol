@@ -126,7 +126,12 @@ contract EchoDelegate {
 
     function getAccountSnapshot(address a0) external pure returns (uint256, uint256, uint256, uint256) {
         (a0);
-        return (_echo(EchoDelegate.getAccountSnapshot.selector, uint256(uint160(a0)), 0, 0, 0), _echo(EchoDelegate.getAccountSnapshot.selector, uint256(uint160(a0)), 0, 0, 1), _echo(EchoDelegate.getAccountSnapshot.selector, uint256(uint160(a0)), 0, 0, 2), _echo(EchoDelegate.getAccountSnapshot.selector, uint256(uint160(a0)), 0, 0, 3));
+        return (
+            _echo(EchoDelegate.getAccountSnapshot.selector, uint256(uint160(a0)), 0, 0, 0),
+            _echo(EchoDelegate.getAccountSnapshot.selector, uint256(uint160(a0)), 0, 0, 1),
+            _echo(EchoDelegate.getAccountSnapshot.selector, uint256(uint160(a0)), 0, 0, 2),
+            _echo(EchoDelegate.getAccountSnapshot.selector, uint256(uint160(a0)), 0, 0, 3)
+        );
     }
 
     function borrowRatePerBlock() external pure returns (uint256) {
