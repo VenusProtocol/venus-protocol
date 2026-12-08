@@ -103,6 +103,13 @@ rule liquidateSatisfy(env e, IBStockLiquidator.LiquidationParams params) {
     satisfy gateCalledG;
 }
 
+/// The approval assert above is reached: some liquidation sets a nonzero approval during the call
+rule liquidateApprovalSatisfy(env e, IBStockLiquidator.LiquidationParams params, address t, address s) {
+    cleanStart();
+    liquidate(e, params);
+    satisfy touchedG[t][s];
+}
+
 /// SP-36: `executeOperation` runs only for the Comptroller with this contract as initiator; it asks to repay
 /// amount plus premium in full, and the only approval left set is that repayment, to the flashed market
 rule executeOperationChecks(env e, address[] vTokens, uint256[] amounts, uint256[] premiums, address initiator,
@@ -120,6 +127,14 @@ rule executeOperationSatisfy(env e, address[] vTokens, uint256[] amounts, uint25
     cleanStart();
     executeOperation(e, vTokens, amounts, premiums, initiator, onBehalf, param);
     satisfy gateCalledG;
+}
+
+/// The approval assert above is reached: some call back sets a nonzero approval
+rule executeOperationApprovalSatisfy(env e, address[] vTokens, uint256[] amounts, uint256[] premiums,
+                                     address initiator, address onBehalf, bytes param, address t, address s) {
+    cleanStart();
+    executeOperation(e, vTokens, amounts, premiums, initiator, onBehalf, param);
+    satisfy touchedG[t][s];
 }
 
 /// SP-20: owner functions
