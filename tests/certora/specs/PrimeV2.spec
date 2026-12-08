@@ -308,9 +308,12 @@ rule hookDoesNotRevert(env e, address user, address market) {
     require userScore(market, user) <= marketSumScore(market);
     // Same bound as `capIncome`: the parked income is token amounts, below the token's supply and so below 2^128
     require undistributedReward(underlyingOf(market)) <= max_uint128;
-    // Safe: index x score / 1e18 is income paid to members, a token amount below 2^128, so index x score stays
-    // below about 2^188. 2^200 leaves room for the accrual inside this call (income below 2^128 times 1e18).
-    require to_mathint(marketRewardIndex(market)) * marketSumScore(market) <= 2^200;
+    // Safe: each accrual adds income x 1e18 / sum of scores to the index, and every score change accrues first.
+    // So the user's index gap times their score (at most the sum at each step) is at most total income x 1e18,
+    // below 2^188, and the index itself grows by at most that per unit of score. 2^190 leaves room for one more
+    // accrual inside this call.
+    require to_mathint(marketRewardIndex(market) - userRewardIndex(market, user)) * userScore(market, user) <= 2^190;
+    require marketRewardIndex(market) <= 2^190;
     // Safe: the user's vToken balance is a token amount (bound as above). Multipliers are set by the admin near
     // 1e18 (about 2^60); 2^62 keeps xvsPrice x xvs x multiplier below 2^256.
     require tokenBalG[market][user] <= 2^96;
