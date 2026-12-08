@@ -232,18 +232,22 @@ rule requestAtMostFreeStake(env e, address rt, uint256 pid, uint256 amount) {
 
 /// SP-45: a withdrawal pays exactly the requests it removes, all of them unlocked, and leaves no unlocked request
 /// at the head of the queue
-rule withdrawalPaysUnlockedExactly(env e, address rt, uint256 pid) {
+rule withdrawalPaysUnlockedExactly(env e, address rt, uint256 pid, uint256 k) {
     address token = poolToken(rt, pid);
     address user = e.msg.sender;
     require user != currentContract;
     requireInvariant requestQueueOrdered(rt, pid, user);
     uint256 p0 = userPending(rt, pid, user);
     uint256 bal0 = tokenBalG[token][user];
+    uint256 len0 = requestsLength(rt, pid, user);
+    // Any index: if request `k` is removed by the call, it was unlocked
+    mathint lockK = k < len0 ? to_mathint(requestLockedUntil(rt, pid, user, k)) : 0;
     executeWithdrawal(e, rt, pid);
     uint256 len = requestsLength(rt, pid, user);
     mathint paid = tokenBalG[token][user] - bal0;
     assert paid == p0 - userPending(rt, pid, user);
     assert len > 0 => to_mathint(requestLockedUntil(rt, pid, user, assert_uint256(len - 1))) > to_mathint(e.block.timestamp);
+    assert k >= len && k < len0 => lockK <= to_mathint(e.block.timestamp);
 }
 
 rule withdrawalSatisfy(env e, address rt, uint256 pid) {
