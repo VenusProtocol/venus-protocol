@@ -69,7 +69,8 @@ methods {
     function _.seizeAllowed(address, address, address liquidator, address borrower, uint256 tokens) external => seizeAllowedG(liquidator, borrower, tokens) expect uint256;
     function _.transferAllowed(address, address src, address dst, uint256 tokens) external => transferAllowedG(src, dst, tokens) expect uint256;
     function _.mintVerify(address, address, uint256, uint256) external => NONDET;
-    function _.redeemVerify(address, address, uint256, uint256) external => NONDET;
+    // `redeemVerify` only records its arguments: its zero-burn check is proved in ComptrollerPolicy.spec
+    function _.redeemVerify(address, address, uint256 amount, uint256 tokens) external => redeemVerifyCVL(amount, tokens) expect void;
     function _.borrowVerify(address, address, uint256) external => NONDET;
     function _.repayBorrowVerify(address, address, address, uint256, uint256) external => NONDET;
     function _.liquidateBorrowVerify(address, address, address, address, uint256, uint256) external => NONDET;
@@ -100,6 +101,17 @@ methods {
 
 /// Policy hook answers, keyed by the arguments that vary within one rule
 persistent ghost mintAllowedG(address, uint256) returns uint256;
+
+/// Last `redeemVerify` call: whether it ran, and its underlying amount and vToken amount
+ghost bool redeemVerifyCalledG;
+ghost uint256 redeemVerifyAmountG;
+ghost uint256 redeemVerifyTokensG;
+
+function redeemVerifyCVL(uint256 amount, uint256 tokens) {
+    redeemVerifyCalledG = true;
+    redeemVerifyAmountG = amount;
+    redeemVerifyTokensG = tokens;
+}
 persistent ghost redeemAllowedG(address, uint256) returns uint256;
 persistent ghost borrowAllowedG(address, uint256) returns uint256;
 persistent ghost repayAllowedG(address, address, uint256) returns uint256;

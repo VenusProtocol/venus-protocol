@@ -144,6 +144,82 @@ rule redeemUnderlyingFailsOnShortCash(env e, uint256 amount) {
     assert amount > cash => failed;
 }
 
+/// Zero-burn guard, VToken side: a successful `redeemUnderlying` hands `redeemVerify` the amount paid out and the
+/// vTokens actually burned. `redeemTokens` is rounded down (`VToken.sol:1141`), so a tiny amount can burn 0 vTokens;
+/// `redeemVerifyRejectsZeroBurn` in ComptrollerPolicy.spec proves the Comptroller then reverts.
+rule redeemUnderlyingReportsBurnToVerify(env e, uint256 amount) {
+    accrueFirst(e);
+    address s = e.msg.sender;
+    // Safe: the ghost starts the call clean
+    require !redeemVerifyCalledG;
+    uint256 tokens0 = accountTokensOf(s);
+    uint256 err = redeemUnderlying(e, amount);
+    assert err == 0 => redeemVerifyCalledG && redeemVerifyAmountG == amount &&
+        to_mathint(redeemVerifyTokensG) == tokens0 - accountTokensOf(s);
+}
+
+rule redeemUnderlyingReportsSatisfy(env e, uint256 amount) {
+    accrueFirst(e);
+    uint256 err = redeemUnderlying(e, amount);
+    satisfy err == 0 && amount > 0 && redeemVerifyTokensG == 0;
+}
+
+/// SP-23 (Behalf entry points): each fails when its plain version's documented conditions hold for the account
+/// acted for, or when the caller is not an approved delegate (borrow and redeem Behalf only)
+rule behalfFailsOnlyAsDocumented(env e, method f, address account, uint256 amount) filtered {
+    f -> f.selector == sig:borrowBehalf(address, uint256).selector ||
+         f.selector == sig:redeemBehalf(address, uint256).selector ||
+         f.selector == sig:redeemUnderlyingBehalf(address, uint256).selector ||
+         f.selector == sig:mintBehalf(address, uint256).selector ||
+         f.selector == sig:repayBorrowBehalf(address, uint256).selector
+} {
+    accrueFirst(e);
+    address s = e.msg.sender;
+    bool entered = !notEntered();
+    bool approved = approvedDelegateG(account, s);
+    uint256 allow = token.allowance(s, currentContract);
+    bool documented;
+    bool failed;
+    if (f.selector == sig:borrowBehalf(address, uint256).selector) {
+        documented = !approved || borrowAllowedG(account, amount) != 0 || amount > internalCash();
+        uint256 err = borrowBehalf@withrevert(e, account, amount);
+        failed = lastReverted || err != 0;
+    } else if (f.selector == sig:redeemBehalf(address, uint256).selector) {
+        documented = !approved || redeemAllowedG(account, amount) != 0 || amount > accountTokensOf(account);
+        uint256 err = redeemBehalf@withrevert(e, account, amount);
+        failed = lastReverted || err != 0;
+    } else if (f.selector == sig:redeemUnderlyingBehalf(address, uint256).selector) {
+        documented = !approved || amount > internalCash();
+        uint256 err = redeemUnderlyingBehalf@withrevert(e, account, amount);
+        failed = lastReverted || err != 0;
+    } else if (f.selector == sig:mintBehalf(address, uint256).selector) {
+        documented = account == 0 || mintAllowedG(account, amount) != 0 ||
+            token.balanceOf(s) < amount || (allow != max_uint256 && allow < amount);
+        uint256 err = mintBehalf@withrevert(e, account, amount);
+        failed = lastReverted || err != 0;
+    } else {
+        uint256 debt = borrowBalanceStored(e, account);
+        uint256 pay = amount >= debt ? debt : amount;
+        documented = repayAllowedG(s, account, amount) != 0 ||
+            token.balanceOf(s) < pay || (allow != max_uint256 && allow < pay);
+        uint256 err = repayBorrowBehalf@withrevert(e, account, amount);
+        failed = lastReverted || err != 0;
+    }
+    assert documented || entered => failed;
+}
+
+rule behalfSucceedsSatisfy(env e, method f, calldataarg args) filtered {
+    f -> f.selector == sig:borrowBehalf(address, uint256).selector ||
+         f.selector == sig:redeemBehalf(address, uint256).selector ||
+         f.selector == sig:redeemUnderlyingBehalf(address, uint256).selector ||
+         f.selector == sig:mintBehalf(address, uint256).selector ||
+         f.selector == sig:repayBorrowBehalf(address, uint256).selector
+} {
+    accrueFirst(e);
+    f@withrevert(e, args);
+    satisfy !lastReverted;
+}
+
 /// Shared body of the redeem success rules; split on the treasury branch to keep each proof small
 function redeemSucceeds(env e, uint256 tokens) {
     accrueFirst(e);
@@ -430,4 +506,26 @@ rule repaySucceedsSatisfy(env e, uint256 amount) {
     require e.msg.sender != currentContract;
     uint256 err = repayBorrow(e, amount);
     satisfy err == 0 && amount > 0 && borrowPrincipalOf(e.msg.sender) == 0;
+}
+
+/* ---------- _addReserves ---------- */
+
+/// SP-23 (`_addReserves`): fails when the guard is held or the token transfer fails
+rule addReservesFailsOnlyAsDocumented(env e, uint256 amount) {
+    accrueFirst(e);
+    address s = e.msg.sender;
+    bool entered = !notEntered();
+    uint256 allow = token.allowance(s, currentContract);
+    bool transferFails = token.balanceOf(s) < amount || (allow != max_uint256 && allow < amount);
+
+    uint256 err = _addReserves@withrevert(e, amount);
+    bool failed = lastReverted || err != 0;
+
+    assert entered || transferFails => failed;
+}
+
+rule addReservesSatisfy(env e, uint256 amount) {
+    accrueFirst(e);
+    uint256 err = _addReserves@withrevert(e, amount);
+    satisfy !lastReverted && err == 0 && amount > 0;
 }

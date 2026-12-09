@@ -1,5 +1,11 @@
 import "VTokenSetup.spec";
 
+using ERC20Standard as token;
+
+methods {
+    function token.balanceOf(address) external returns (uint256) envfree;
+}
+
 /*
  * Step 15, VToken side: INV-7, SP-13 (the market's cash and borrows over one loan), SP-15 (the same market twice in
  * one loan), and partial repayment.
@@ -50,4 +56,20 @@ rule partialRepaySatisfy(env e, address receiver, address onBehalf, uint256 amou
     transferOutUnderlyingFlashLoan(e, receiver, amount);
     uint256 got = transferInUnderlyingFlashLoan(e, receiver, repay, totalFee, protocolFee);
     satisfy got < amount + totalFee && got >= totalFee;
+}
+
+/// SP-13 (fee destination): settling a loan sends exactly the protocol fee to the Protocol Share Reserve
+rule protocolFeeGoesToPsr(env e, address receiver, uint256 repay, uint256 totalFee, uint256 protocolFee) {
+    require e.msg.sender == comptroller();
+    require receiver != currentContract && receiver != psr;
+    uint256 psrBal0 = token.balanceOf(psr);
+    transferInUnderlyingFlashLoan(e, receiver, repay, totalFee, protocolFee);
+    assert to_mathint(token.balanceOf(psr)) == psrBal0 + protocolFee;
+}
+
+rule protocolFeeGoesToPsrSatisfy(env e, address receiver, uint256 repay, uint256 totalFee, uint256 protocolFee) {
+    require e.msg.sender == comptroller();
+    uint256 psrBal0 = token.balanceOf(psr);
+    transferInUnderlyingFlashLoan(e, receiver, repay, totalFee, protocolFee);
+    satisfy token.balanceOf(psr) > psrBal0;
 }

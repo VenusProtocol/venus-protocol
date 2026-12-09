@@ -170,3 +170,16 @@ rule liquidateRevertsWhenPaused(env e, address borrowed, address collateral, add
     liquidateBorrowAllowed@withrevert(e, borrowed, collateral, liquidator, borrower, repay);
     assert p => lastReverted;
 }
+
+/// Zero-burn guard, Comptroller side: `redeemVerify` reverts when vTokens burned is 0 but underlying paid is not
+/// (`PolicyFacet.sol:99`). With `redeemUnderlyingReportsBurnToVerify` (VTokenReverts.spec), a redeem never pays out
+/// for 0 vTokens.
+rule redeemVerifyRejectsZeroBurn(env e, address vToken, address redeemer, uint256 amount, uint256 tokens) {
+    redeemVerify@withrevert(e, vToken, redeemer, amount, tokens);
+    assert tokens == 0 && amount > 0 => lastReverted;
+}
+
+rule redeemVerifySatisfy(env e, address vToken, address redeemer, uint256 amount, uint256 tokens) {
+    redeemVerify@withrevert(e, vToken, redeemer, amount, tokens);
+    satisfy !lastReverted && amount > 0;
+}
