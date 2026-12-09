@@ -11,9 +11,13 @@ methods {
     function admin() external returns (address) envfree;
     function facetPosition(address) external returns (uint256) envfree;
 
-    // `_become` calls the Unitroller; it cannot touch this contract's storage
+    // `_become` calls the Unitroller; it cannot touch this contract's storage. The Unitroller admin is a ghost per
+    // Unitroller so a rule can name it.
+    function _.admin() external => unitrollerAdminG[calledContract] expect address;
     unresolved external in _._ => DISPATCH [] default NONDET;
 }
+
+persistent ghost mapping(address => address) unitrollerAdminG;
 
 /* ---------- ghost copy of the selector table ---------- */
 
@@ -139,6 +143,17 @@ rule diamondCutOnlyAdmin(env e, calldataarg args) {
 
 rule diamondCutSatisfy(env e, calldataarg args) {
     diamondCut@withrevert(e, args);
+    satisfy !lastReverted;
+}
+
+/// Only the Unitroller's admin can make this Diamond the Unitroller's implementation
+rule becomeOnlyUnitrollerAdmin(env e, address unitroller) {
+    _become@withrevert(e, unitroller);
+    assert !lastReverted => e.msg.sender == unitrollerAdminG[unitroller];
+}
+
+rule becomeSatisfy(env e, address unitroller) {
+    _become@withrevert(e, unitroller);
     satisfy !lastReverted;
 }
 

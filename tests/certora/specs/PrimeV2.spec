@@ -17,6 +17,9 @@ import "OracleSummaries.spec";
  */
 
 methods {
+    function accessControlManager() external returns (address) envfree;
+    function pendingOwner() external returns (address) envfree;
+    function owner() external returns (address) envfree;
     function Scores._calculateScore(uint256 xvs, uint256 capital, uint256 an, uint256 ad) internal returns (uint256) => scoreCVL(xvs, capital, an, ad);
 
     // Views return any value. Typed CVL summaries rather than NONDET, so the return data is well formed and decoding
@@ -419,6 +422,19 @@ rule removeMarketOnlyWhenEmpty(env e, address m) {
     assert scoreSum == 0;
 }
 
+/// SP-42 (removal): `removeMarket` first flushes the market's pending provider income into `undistributedReward`, so
+/// none is stranded once the market is gone and can no longer accrue
+rule removeMarketFlushesIncome(env e, address m) {
+    address token = underlyingOf(m);
+    requireInvariant unreleasedAtMostAccrued(token);
+    uint256 unreleased0 = unreleasedPLPIncome(token);
+    uint256 undistributed0 = undistributedReward(token);
+    removeMarket(e, m);
+    mathint income = plpAccruedG[token] - unreleased0;
+    assert unreleasedPLPIncome(token) == plpAccruedG[token];
+    assert to_mathint(undistributedReward(token)) == undistributed0 + income;
+}
+
 rule removeMarketSatisfy(env e, address m) {
     removeMarket(e, m);
     satisfy !marketExists(m);
@@ -444,7 +460,8 @@ definition isPrimeAdmin(method f) returns bool =
     f.selector == sig:setMaxLoopsLimit(uint256).selector ||
     f.selector == sig:setPrimeLeaderboard(address).selector ||
     f.selector == sig:setMintThreshold(uint256, uint256).selector ||
-    f.selector == sig:sweepUndistributed(address, address).selector;
+    f.selector == sig:sweepUndistributed(address, address).selector ||
+    f.selector == sig:recordCycleSnapshot(uint256).selector;
 
 rule primeAdminRejectsUnauthorized(env e, method f, calldataarg args) filtered { f -> isPrimeAdmin(f) } {
     f(e, args);
@@ -454,4 +471,26 @@ rule primeAdminRejectsUnauthorized(env e, method f, calldataarg args) filtered {
 rule primeAdminSatisfy(env e, method f, calldataarg args) filtered { f -> isPrimeAdmin(f) } {
     f@withrevert(e, args);
     satisfy !lastReverted;
+}
+
+definition isInitFn(method f) returns bool = !notInit(f);
+
+/* ---------- owner and Access Control Manager address ---------- */
+
+/// The owner, the pending owner and the Access Control Manager address change only through the owner, or through the
+/// pending owner accepting. `initialize` is left out: it runs once on a fresh proxy.
+rule primeOwnerRolesChangeOnlyByOwner(env e, method f, calldataarg args) filtered { f -> !f.isView && !isInitFn(f) } {
+    address owner0 = owner();
+    address pending0 = pendingOwner();
+    address acm0 = accessControlManager();
+    f(e, args);
+    assert owner() != owner0 => e.msg.sender == owner0 || e.msg.sender == pending0;
+    assert pendingOwner() != pending0 => e.msg.sender == owner0 || e.msg.sender == pending0;
+    assert accessControlManager() != acm0 => e.msg.sender == owner0;
+}
+
+rule primeOwnerRolesChangeSatisfy(env e, address newOwner) {
+    address pending0 = pendingOwner();
+    transferOwnership(e, newOwner);
+    satisfy pendingOwner() != pending0;
 }

@@ -5,6 +5,8 @@
  */
 
 methods {
+    function accessControlManager() external returns (address) envfree;
+    function pendingOwner() external returns (address) envfree;
     function _.balanceOf(address a) external => tokenBalG[calledContract][a] expect uint256;
     function _.transfer(address to, uint256 amount) external => moveCVL(calledContract, to, amount) expect bool;
     function _.isAllowedToCall(address caller, string) external => aclAllowedG(caller) expect bool;
@@ -63,4 +65,54 @@ rule releaseSatisfy(env e, address token) {
     require sentG[token][prime0] == 0;
     releaseFunds(e, token);
     satisfy sentG[token][prime0] > 0;
+}
+
+/* ---------- admin functions ---------- */
+
+definition isPlpAcl(method f) returns bool =
+    f.selector == sig:pauseFundsTransfer().selector ||
+    f.selector == sig:resumeFundsTransfer().selector ||
+    f.selector == sig:setTokensDistributionSpeed(address[], uint256[]).selector ||
+    f.selector == sig:setMaxTokensDistributionSpeed(address[], uint256[]).selector ||
+    f.selector == sig:setMaxLoopsLimit(uint256).selector;
+
+definition isPlpOwnerFn(method f) returns bool =
+    f.selector == sig:initializeTokens(address[]).selector ||
+    f.selector == sig:setPrimeToken(address).selector ||
+    f.selector == sig:sweepToken(address, address, uint256).selector;
+
+/// Each PLP admin function succeeds only for its gate: the Access Control Manager or the owner
+rule plpAdminRejectsUnauthorized(env e, method f, calldataarg args) filtered { f -> isPlpAcl(f) || isPlpOwnerFn(f) } {
+    address owner0 = owner();
+    f(e, args);
+    assert isPlpAcl(f) => aclAllowedG(e.msg.sender);
+    assert isPlpOwnerFn(f) => e.msg.sender == owner0;
+}
+
+rule plpAdminSatisfy(env e, method f, calldataarg args) filtered { f -> isPlpAcl(f) || isPlpOwnerFn(f) } {
+    f@withrevert(e, args);
+    satisfy !lastReverted;
+}
+
+definition isInitFn(method f) returns bool =
+    f.selector == sig:initialize(address, address[], uint256[], uint256[], uint256).selector;
+
+/* ---------- owner and Access Control Manager address ---------- */
+
+/// The owner, the pending owner and the Access Control Manager address change only through the owner, or through the
+/// pending owner accepting. `initialize` is left out: it runs once on a fresh proxy.
+rule plpOwnerRolesChangeOnlyByOwner(env e, method f, calldataarg args) filtered { f -> !f.isView && !isInitFn(f) } {
+    address owner0 = owner();
+    address pending0 = pendingOwner();
+    address acm0 = accessControlManager();
+    f(e, args);
+    assert owner() != owner0 => e.msg.sender == owner0 || e.msg.sender == pending0;
+    assert pendingOwner() != pending0 => e.msg.sender == owner0 || e.msg.sender == pending0;
+    assert accessControlManager() != acm0 => e.msg.sender == owner0;
+}
+
+rule plpOwnerRolesChangeSatisfy(env e, address newOwner) {
+    address pending0 = pendingOwner();
+    transferOwnership(e, newOwner);
+    satisfy pendingOwner() != pending0;
 }

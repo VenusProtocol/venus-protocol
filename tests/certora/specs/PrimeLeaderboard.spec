@@ -11,6 +11,9 @@
  */
 
 methods {
+    function accessControlManager() external returns (address) envfree;
+    function pendingOwner() external returns (address) envfree;
+    function owner() external returns (address) envfree;
     function _.getUserInfo(address, uint256, address user) external => vaultInfoCVL(user) expect (uint256, uint256, uint256);
     function _.accrueInterestAndUpdateScore(address) external => NONDET;
     function _.isAllowedToCall(address caller, string) external => aclAllowedG(caller) expect bool;
@@ -82,4 +85,45 @@ rule xvsUpdatedOnlyVault(env e, address user) {
     address vault = xvsVault();
     xvsUpdated(e, user);
     assert e.msg.sender == vault;
+}
+
+/* ---------- admin functions ---------- */
+
+definition isBoardAdmin(method f) returns bool =
+    isSeeding(f) ||
+    f.selector == sig:setMultiplierTiers(uint256[], uint256[]).selector ||
+    f.selector == sig:setPrimeV2(address).selector ||
+    f.selector == sig:setMaxLoopsLimit(uint256).selector;
+
+/// Every leaderboard admin function needs the Access Control Manager
+rule boardAdminRejectsUnauthorized(env e, method f, calldataarg args) filtered { f -> isBoardAdmin(f) } {
+    f(e, args);
+    assert aclAllowedG(e.msg.sender);
+}
+
+rule boardAdminSatisfy(env e, method f, calldataarg args) filtered { f -> isBoardAdmin(f) } {
+    f@withrevert(e, args);
+    satisfy !lastReverted;
+}
+
+definition isInitFn(method f) returns bool = f.selector == sig:initialize(address, uint256).selector;
+
+/* ---------- owner and Access Control Manager address ---------- */
+
+/// The owner, the pending owner and the Access Control Manager address change only through the owner, or through the
+/// pending owner accepting. `initialize` is left out: it runs once on a fresh proxy.
+rule boardOwnerRolesChangeOnlyByOwner(env e, method f, calldataarg args) filtered { f -> !f.isView && !isInitFn(f) } {
+    address owner0 = owner();
+    address pending0 = pendingOwner();
+    address acm0 = accessControlManager();
+    f(e, args);
+    assert owner() != owner0 => e.msg.sender == owner0 || e.msg.sender == pending0;
+    assert pendingOwner() != pending0 => e.msg.sender == owner0 || e.msg.sender == pending0;
+    assert accessControlManager() != acm0 => e.msg.sender == owner0;
+}
+
+rule boardOwnerRolesChangeSatisfy(env e, address newOwner) {
+    address pending0 = pendingOwner();
+    transferOwnership(e, newOwner);
+    satisfy pendingOwner() != pending0;
 }

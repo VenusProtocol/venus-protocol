@@ -176,6 +176,28 @@ rule settersSatisfy(env e, method f, calldataarg args) filtered {
     satisfy !lastReverted;
 }
 
+/// MarketFacet functions gated by the Access Control Manager: listing, unlisting, pools and entering a market for an
+/// account. Each one starts with `ensureAllowed`, so a caller the manager does not allow always reverts.
+definition isMarketAclFn(method f) returns bool =
+    f.selector == sig:supportMarket(address).selector ||
+    f.selector == sig:_supportMarket(address).selector ||
+    f.selector == sig:unlistMarket(address).selector ||
+    f.selector == sig:createPool(string).selector ||
+    f.selector == sig:addPoolMarkets(uint96[], address[]).selector ||
+    f.selector == sig:removePoolMarket(uint96, address).selector ||
+    f.selector == sig:enterMarketForAccount(address, address).selector;
+
+rule marketAdminRejectsUnauthorizedCaller(env e, method f, calldataarg args) filtered { f -> isMarketAclFn(f) } {
+    bool allowed = aclAllowedG(e.msg.sender);
+    f@withrevert(e, args);
+    assert !allowed => lastReverted;
+}
+
+rule marketAdminSatisfy(env e, method f, calldataarg args) filtered { f -> isMarketAclFn(f) } {
+    f@withrevert(e, args);
+    satisfy !lastReverted;
+}
+
 /* ---------- Step 13 item 5: INV-17 ---------- */
 
 /// INV-17: `mintedVAIs` changes only through `setMintedVAIOf`, called by the VAI controller while neither the
