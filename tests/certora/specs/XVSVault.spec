@@ -5,8 +5,8 @@
  * - Staked tokens: a ghost balance per token and account. `transferFrom` and `transfer` move exactly the amount
  *   (the plan's standard ERC20 assumption for INV-28); a transfer larger than the balance is not modelled, since the
  *   real token reverts and so does the whole call.
- * - XVSStore `safeRewardTransfer` and `setRewardToken`: NONDET. The store pays rewards from its own balance, never
- *   the vault's (checked in XVSStore.spec).
+ * - XVSStore `safeRewardTransfer`: records the amount sent per token and user; `setRewardToken`: NONDET. The store
+ *   pays rewards from its own balance, never the vault's (checked in XVSStore.spec).
  * - Prime `xvsUpdated`: records the user it was called for; it cannot call back (the vault is nonReentrant).
  * - Access Control Manager: an arbitrary yes or no per caller.
  * Assumption for SP-46 (plan): the only pool staking XVS is pool 0 under reward token `xvsAddress`, as on mainnet.
@@ -16,7 +16,7 @@ methods {
     function _.balanceOf(address a) external => tokenBalG[calledContract][a] expect uint256;
     function _.transfer(address to, uint256 amount) external => moveCVL(calledContract, currentContract, to, amount) expect bool;
     function _.transferFrom(address from, address to, uint256 amount) external => moveCVL(calledContract, from, to, amount) expect bool;
-    function _.safeRewardTransfer(address, address, uint256) external => NONDET;
+    function _.safeRewardTransfer(address token, address to, uint256 amount) external => recordRewardPaid(token, to, amount) expect void;
     function _.setRewardToken(address, bool) external => NONDET;
     function _.rewardTokens(address) external => NONDET;
     function _.xvsUpdated(address u) external => recordXvsUpdated(u) expect void;
@@ -43,6 +43,8 @@ methods {
     function rewardTokenAmountsPerBlockOrSecond(address) external returns (uint256) envfree;
     function userAmount(address, uint256, address) external returns (uint256) envfree;
     function userPending(address, uint256, address) external returns (uint256) envfree;
+    function userRewardDebt(address, uint256, address) external returns (uint256) envfree;
+    function pendingRewardTransfers(address, address) external returns (uint256) envfree;
     function poolToken(address, uint256) external returns (address) envfree;
     function poolLength(address) external returns (uint256) envfree;
     function accRewardPerShareOf(address, uint256) external returns (uint256) envfree;
@@ -70,10 +72,22 @@ function moveCVL(address token, address from, address to, uint256 amount) return
     return true;
 }
 
+/// Reward the store sent per reward token and user
+ghost mapping(address => mapping(address => mathint)) rewardPaidG;
+
+function recordRewardPaid(address token, address to, uint256 amount) {
+    rewardPaidG[token][to] = rewardPaidG[token][to] + amount;
+}
+
 ghost mapping(address => bool) xvsUpdatedFor;
+/// The user's Prime pool stake at the last `xvsUpdated` call for them, so a rule can check Prime read the new stake
+ghost mapping(address => mathint) stakeAtUpdateG;
 
 function recordXvsUpdated(address u) {
     xvsUpdatedFor[u] = true;
+    address rt = primeRewardToken();
+    uint256 pid = primePoolId();
+    stakeAtUpdateG[u] = userAmount(rt, pid, u) - userPending(rt, pid, u);
 }
 
 /* ---------- ghost sums and mirrors ---------- */
@@ -272,6 +286,28 @@ rule poolUpdateAddsShareOfEmission(env e, address rt, uint256 pid) {
     assert supply <= 0 => accRewardPerShareOf(rt, pid) == acc0;
 }
 
+/// SP-45 (reward part, user level): a claim credits the user, paid now or owed for later, exactly the reward on
+/// their stake minus pending withdrawals since their last reward debt, and resets the debt to that stake's total
+rule claimPaysRewardOnStakeOnly(env e, address acct, address rt, uint256 pid) {
+    require rewardPaidG[rt][acct] == 0;
+    uint256 owed0 = pendingRewardTransfers(rt, acct);
+    uint256 debt0 = userRewardDebt(rt, pid, acct);
+    claim(e, acct, rt, pid);
+    uint256 amt = userAmount(rt, pid, acct);
+    uint256 pend = userPending(rt, pid, acct);
+    mathint total = ((amt - pend) * accRewardPerShareOf(rt, pid)) / 10^12;
+    mathint earned = amt > 0 ? total - debt0 : 0;
+    mathint credited = rewardPaidG[rt][acct] + pendingRewardTransfers(rt, acct) - owed0;
+    assert credited == earned;
+    assert earned > 0 => to_mathint(userRewardDebt(rt, pid, acct)) == total;
+}
+
+rule claimPaysSatisfy(env e, address acct, address rt, uint256 pid) {
+    require rewardPaidG[rt][acct] == 0;
+    claim(e, acct, rt, pid);
+    satisfy rewardPaidG[rt][acct] > 0;
+}
+
 rule poolUpdateSatisfy(env e, address rt, uint256 pid) {
     uint256 acc0 = accRewardPerShareOf(rt, pid);
     updatePool(e, rt, pid);
@@ -339,6 +375,18 @@ rule primeToldOfStakeChange(env e, method f, calldataarg args, address u) filter
     f(e, args);
     mathint stake1 = userAmount(rt, pid, u) - userPending(rt, pid, u);
     assert stake1 != stake0 => xvsUpdatedFor[u];
+}
+
+/// Item 4, order: the last `xvsUpdated` call for the user comes after the stake write, so Prime (and the leaderboard,
+/// which reads the vault in that call) sees the new stake, not the old one
+rule primeToldAfterStakeWrite(env e, method f, calldataarg args, address u) filtered { f -> !f.isView } {
+    address rt = primeRewardToken();
+    uint256 pid = primePoolId();
+    require !xvsUpdatedFor[u];
+    mathint stake0 = userAmount(rt, pid, u) - userPending(rt, pid, u);
+    f(e, args);
+    mathint stake1 = userAmount(rt, pid, u) - userPending(rt, pid, u);
+    assert stake1 != stake0 => xvsUpdatedFor[u] && stakeAtUpdateG[u] == stake1;
 }
 
 /* ---------- item 5: SP-20 ---------- */

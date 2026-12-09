@@ -14,6 +14,10 @@ contract XVSVaultHarness is XVSVault {
         return userInfos[rt][pid][u].pendingWithdrawals;
     }
 
+    function userRewardDebt(address rt, uint256 pid, address u) external view returns (uint256) {
+        return userInfos[rt][pid][u].rewardDebt;
+    }
+
     /// @dev Zero for a pool that does not exist, so it never reverts
     function poolToken(address rt, uint256 pid) external view returns (address) {
         if (pid >= poolInfos[rt].length) return address(0);
