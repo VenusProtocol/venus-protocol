@@ -1,6 +1,6 @@
 [![GitHub Actions](https://github.com/VenusProtocol/venus-protocol/actions/workflows/cd.yml/badge.svg)](https://github.com/VenusProtocol/venus-protocol/actions/workflows/cd.yml) [![GitHub Actions](https://github.com/VenusProtocol/venus-protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/VenusProtocol/venus-protocol/actions/workflows/ci.yml)
 
-<a href="https://gliese.io/protocols/venus?ref=badge"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.gliese.io/badge/protocol/venus.svg?theme=dark"><img alt="Venus control status | Gliese Watch" src="https://api.gliese.io/badge/protocol/venus.svg?theme=light" width="250" height="54"></picture></a>
+<a href="https://gliese.io/protocols/venus?ref=badge"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.gliese.io/badge/protocol/venus.svg?theme=dark"><img alt="Venus control status | Gliese On-Chain Radar" src="https://api.gliese.io/badge/protocol/venus.svg?theme=light" width="250" height="54"></picture></a>
 
 # Venus Protocol
 
