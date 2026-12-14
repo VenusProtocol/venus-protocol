@@ -338,7 +338,8 @@ rule hookDoesNotRevert(env e, address user, address market) {
 /* ---------- SP-42 (parts checked here) ---------- */
 
 /// SP-42: income that arrives while no member has a score goes to `undistributedReward` in full; income moved into
-/// the index is at most the income that arrived; income too small to move the index stays pending
+/// the index is at most the income that arrived, and only what the index actually pays out is marked used, so the
+/// rounding remainder stays pending; income too small to move the index stays pending
 rule incomeIsNeverLost(env e, address m) {
     address token = underlyingOf(m);
     requireInvariant unreleasedAtMostAccrued(token);
@@ -353,6 +354,8 @@ rule incomeIsNeverLost(env e, address m) {
     assert scoreSum != 0 => unreleasedPLPIncome(token) - unreleased0 <= income &&
                        undistributedReward(token) == undistributed0;
     assert scoreSum != 0 && marketRewardIndex(m) == index0 => unreleasedPLPIncome(token) == unreleased0;
+    assert scoreSum != 0 => unreleasedPLPIncome(token) - unreleased0 ==
+                       ((marketRewardIndex(m) - index0) * scoreSum) / 10^18;
 }
 
 /// SP-42: a claim pays at most what the user had accrued plus what the index owes them

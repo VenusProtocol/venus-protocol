@@ -5,8 +5,9 @@
  * - Staked tokens: a ghost balance per token and account. `transferFrom` and `transfer` move exactly the amount
  *   (the plan's standard ERC20 assumption for INV-28); a transfer larger than the balance is not modelled, since the
  *   real token reverts and so does the whole call.
- * - XVSStore `safeRewardTransfer`: records the amount sent per token and user; `setRewardToken`: NONDET. The store
- *   pays rewards from its own balance, never the vault's (checked in XVSStore.spec).
+ * - XVSStore `safeRewardTransfer`: records the amount sent per token and user, capped by the store's balance as the
+ *   real store caps it; `setRewardToken`: NONDET. The store pays rewards from its own balance, never the vault's
+ *   (checked in XVSStore.spec).
  * - Prime `xvsUpdated`: records the user it was called for; it cannot call back (the vault is nonReentrant).
  * - Access Control Manager: an arbitrary yes or no per caller.
  * Assumption for SP-46 (plan): the only pool staking XVS is pool 0 under reward token `xvsAddress`, as on mainnet.
@@ -16,7 +17,7 @@ methods {
     function _.balanceOf(address a) external => tokenBalG[calledContract][a] expect uint256;
     function _.transfer(address to, uint256 amount) external => moveCVL(calledContract, currentContract, to, amount) expect bool;
     function _.transferFrom(address from, address to, uint256 amount) external => moveCVL(calledContract, from, to, amount) expect bool;
-    function _.safeRewardTransfer(address token, address to, uint256 amount) external => recordRewardPaid(token, to, amount) expect void;
+    function _.safeRewardTransfer(address token, address to, uint256 amount) external => recordRewardPaid(calledContract, token, to, amount) expect void;
     function _.setRewardToken(address, bool) external => NONDET;
     function _.rewardTokens(address) external => NONDET;
     function _.xvsUpdated(address u) external => recordXvsUpdated(u) expect void;
@@ -75,8 +76,10 @@ function moveCVL(address token, address from, address to, uint256 amount) return
 /// Reward the store sent per reward token and user
 ghost mapping(address => mapping(address => mathint)) rewardPaidG;
 
-function recordRewardPaid(address token, address to, uint256 amount) {
-    rewardPaidG[token][to] = rewardPaidG[token][to] + amount;
+/// The store pays at most its own balance (`XVSStore.safeRewardTransfer`), so a request above it is not counted in full
+function recordRewardPaid(address store, address token, address to, uint256 amount) {
+    uint256 bal = tokenBalG[token][store];
+    rewardPaidG[token][to] = rewardPaidG[token][to] + (amount > bal ? bal : amount);
 }
 
 ghost mapping(address => bool) xvsUpdatedFor;
