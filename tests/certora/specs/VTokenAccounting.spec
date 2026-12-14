@@ -3,7 +3,7 @@ import "VTokenSetup.spec";
 /*
  * Step 3: VToken accounting. INV-1, INV-2, INV-3, INV-6, and the Step 3 items that carry no plan ID
  * (3.1 accrual errors, 3.4 borrow, 3.6 self transfer, 3.8 reserve moves).
- * INV-4, INV-5, INV-14, SP-17 and SP-19 are Halmos or fuzzing rows and are not here.
+ * Exact borrow, repay, redeem and accrual amounts (INV-4, INV-14, SP-17) are in VTokenAmounts.spec.
  */
 
 /* ---------- INV-1 ---------- */

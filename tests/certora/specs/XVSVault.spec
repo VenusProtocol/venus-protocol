@@ -56,7 +56,7 @@ methods {
 
 persistent ghost aclAllowedG(address) returns bool;
 
-/// `_checkAccessAllowed`: reverts unless the ACM allows the caller (the string is not modelled, as for `isAllowedToCall`)
+/// `_checkAccessAllowed`: reverts unless the ACM allows the caller (the string is not modelled, as for `isAllowedToCall`; `scripts/check_acl_strings.py` checks it)
 function aclCheckCVL(address caller) {
     if (!aclAllowedG(caller)) {
         revert("access denied");

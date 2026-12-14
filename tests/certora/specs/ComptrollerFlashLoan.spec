@@ -115,6 +115,31 @@ rule flashLoanSettlesEachMarket(env e, address onBehalf, address receiver, addre
     assert debtOpenedG[v] > 0 => debtBorrowerG[v] == onBehalf;
 }
 
+/// SP-13 for a two market loan: each market gets its own amount, its own fees and its own debt (so the facet never
+/// reuses the first market's fee or amount for the second)
+rule flashLoanSettlesTwoMarkets(env e, address onBehalf, address receiver, address[] vTokens, uint256[] amounts, bytes param) {
+    require vTokens.length == 2;
+    address v0 = vTokens[0];
+    address v1 = vTokens[1];
+    require v0 != v1; // the same market twice reverts (SP-15)
+    resetFlash(v0);
+    resetFlash(v1);
+    executeFlashLoan(e, onBehalf, receiver, vTokens, amounts, param);
+    assert lentG[v0] == to_mathint(amounts[0]) && lentG[v1] == to_mathint(amounts[1]);
+    assert feePassedG[v0] == to_mathint(totalFeeG(v0, amounts[0])) && feePassedG[v1] == to_mathint(totalFeeG(v1, amounts[1]));
+    assert protocolFeePassedG[v0] == to_mathint(protocolFeeG(v0, amounts[0])) &&
+        protocolFeePassedG[v1] == to_mathint(protocolFeeG(v1, amounts[1]));
+    assert debtOpenedG[v0] == amounts[0] + feePassedG[v0] - transferredInG[v0];
+    assert debtOpenedG[v1] == amounts[1] + feePassedG[v1] - transferredInG[v1];
+    assert debtOpenedG[v1] > 0 => debtBorrowerG[v1] == onBehalf;
+}
+
+rule flashLoanSettlesTwoMarketsSatisfy(env e, address onBehalf, address receiver, address[] vTokens, uint256[] amounts, bytes param) {
+    require vTokens.length == 2;
+    executeFlashLoan(e, onBehalf, receiver, vTokens, amounts, param);
+    satisfy vTokens[0] != vTokens[1] && amounts[0] > 0 && amounts[1] > 0;
+}
+
 /* ---------- SP-15 (first part) ---------- */
 
 /// SP-15: a nested `executeFlashLoan` from the receiver reverts on the facet's transient guard

@@ -9,7 +9,7 @@ import "OracleSummaries.spec";
  *   proved in ComptrollerRisk.spec); `userPoolId`, `protocolPaused`, `liquidateBorrowAllowed` and
  *   `liquidateVAICalculateSeizeTokens` answer from ghosts; the oracle getters, `getAssetsIn` and
  *   `liquidateBorrowVerify` are NONDET. None of them calls back (VAIController is nonReentrant).
- * - `getMintableVAI` (a view over every entered market): any value per minter; its math is Halmos work.
+ * - `getMintableVAI` (a view over every entered market): any value per minter; its math is checked in VAIMintable.spec.
  * - VAI token: balances and total supply are ghosts; `mint`, `burn` and `transferFrom` move exactly the amount, and
  *   `burn` or `transferFrom` above the balance is not modelled (the real token reverts the whole call).
  * - Collateral vToken: `accrueInterest` NONDET; `accrualBlockNumber`, `balanceOf` from ghosts; `seize` records its

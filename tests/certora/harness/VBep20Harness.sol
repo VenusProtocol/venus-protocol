@@ -42,13 +42,14 @@ contract VBep20Harness is VBep20Delegate {
         return IERC20(underlying).allowance(address(this), spender);
     }
 
-    /// @dev Same as `accrueInterest`, under another selector. The ProtocolShareReserve model calls back through this,
-    ///      because the specs summarize external `accrueInterest` and `seize` calls as calls to another market.
+    /// @dev Same as `accrueInterest`, under another selector. Not called by the current ProtocolShareReserve model;
+    ///      parametric rules still run it, which only adds behaviour to what they check.
     function accrueInterestFromCallback() external returns (uint256) {
         return accrueInterest();
     }
 
-    /// @dev Same body as `seize` (VToken.sol:148), under another selector, for the same reason
+    /// @dev Same body as `seize` (VToken.sol:148), under another selector. Not called by the current
+    ///      ProtocolShareReserve model; parametric rules still run it, which only adds behaviour to what they check.
     function seizeFromCallback(
         address liquidator,
         address borrower,

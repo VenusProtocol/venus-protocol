@@ -6,6 +6,8 @@ import "ComptrollerFlashNondet.spec";
  * SP-5 is not in the Certora list (plan section 7), so `enterPool` is checked here only for INV-13.
  * Loops run at most twice (`loop_iter` 2, optimistic), so `enterMarkets`, `exitMarket` and `hasValidPoolBorrows`
  * are checked for accounts with at most two entered markets and for at most two markets per call.
+ * ComptrollerMarkets_exit.conf reruns INV-8 and the `exitMarket` rules with `loop_iter` 3, so the swap and pop in
+ * `exitMarket` is also checked when the market sits at index 2.
  */
 
 /* ---------- INV-8 ---------- */
@@ -57,6 +59,9 @@ invariant membershipMatchesAssets(address a, address m)
             require vTokens[0] != 0 && vTokens[1] != 0;
             requireInvariant membershipMatchesAssets(e.msg.sender, vTokens[0]);
             requireInvariant membershipMatchesAssets(e.msg.sender, vTokens[1]);
+            // ComptrollerMarkets_exit.conf unrolls the loop 3 times, so the third entry needs the same assumptions
+            require vTokens[2] != 0;
+            requireInvariant membershipMatchesAssets(e.msg.sender, vTokens[2]);
         }
         preserved exitMarket(address vToken) with (env e) {
             requireInvariant membershipMatchesAssets(e.msg.sender, vToken);

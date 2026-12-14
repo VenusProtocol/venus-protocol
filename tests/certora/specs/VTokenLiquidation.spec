@@ -103,12 +103,14 @@ rule liquidationBadInputSatisfy(env e, address borrower, uint256 repay, address 
     satisfy err != 0;
 }
 
-/// SP-23 (liquidation input checks): borrower equals liquidator, zero or maximum repay, a stale collateral market, or
-/// a held guard makes `liquidateBorrow` fail. All are checked before any write (`VToken.sol:1503-1525`). Seizing more
+/// SP-23 (liquidation input checks): a Comptroller rejection, borrower equals liquidator, zero or maximum repay, a
+/// stale collateral market, or a held guard makes `liquidateBorrow` fail. All are checked before any write
+/// (`VToken.sol:1492-1525`). Seizing more
 /// than the borrower holds is `seizeFailsOnlyAsDocumented` in VTokenReverts.spec.
 rule liquidateFailsOnBadInput(env e, address borrower, uint256 repay, address collateral) {
     bool stale = collateral != currentContract && otherAccrualG(collateral) != e.block.number;
-    bool bad = borrower == e.msg.sender || repay == 0 || repay == max_uint256 || stale || !notEntered();
+    bool bad = borrower == e.msg.sender || repay == 0 || repay == max_uint256 || stale || !notEntered() ||
+        liquidateAllowedG(borrower, repay) != 0;
     uint256 err = liquidateBorrow@withrevert(e, borrower, repay, collateral);
     bool failed = lastReverted || err != 0;
     assert bad => failed;

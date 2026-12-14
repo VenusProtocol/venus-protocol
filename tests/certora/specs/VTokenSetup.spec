@@ -3,8 +3,8 @@
  *
  * Linked contracts (set in each conf):
  * - `underlying` is one of the token models in `helpers/TokenModels.sol`.
- * - `protocolShareReserve` is `ProtocolShareReserveModel`: after each update it may call back into this market
- *   with any calldata (plan section 1: "may do anything, including calling back into any VToken").
+ * - `protocolShareReserve` is `ProtocolShareReserveModel`, which does nothing: the real `updateAssetsState` never
+ *   calls the market (see helpers/ProtocolShareReserveModel.sol), so no call back is modelled.
  *
  * Summaries:
  * - Comptroller policy hooks (`*Allowed`) return any error code, read from a ghost so rules can name it. The
@@ -14,7 +14,8 @@
  * - The rate model returns any borrow rate (ghost `borrowRateG`); `accrueInterest` itself enforces the cap
  *   (`VToken.sol:589`). The rate models are proved separately (Step 2, SP-32).
  * - The Access Control Manager answers from the ghost `aclAllowedG[caller]`, so access rules see both outcomes.
- *   One answer per caller is enough: each access rule calls one function, so one signature.
+ *   The permission string is not modelled (CVL functions cannot take a string); `scripts/check_acl_strings.py`
+ *   checks that each string names its own function.
  * - Any other unresolved call (another vToken, the treasury) changes no state the rules read. The only such
  *   calls are views on other markets and `seize` on another market, which cannot write this market or its
  *   underlying balance.
@@ -87,8 +88,8 @@ methods {
     function _.isInterestRateModel() external => NONDET;
     function _.isAllowedToCall(address caller, string) external => aclAllowedG(caller) expect bool;
 
-    // The ProtocolShareReserve call back into this market is written as typed calls in the model
-    // (helpers/ProtocolShareReserveModel.sol), so it needs no summary here.
+    // ProtocolShareReserve is linked to helpers/ProtocolShareReserveModel.sol, which does nothing, so it needs no
+    // summary here.
 
     // Calls to another market (the collateral market in a liquidation) change only that market's storage, never this
     // market or the token. Without these, the Prover's AUTO summary would wipe the token balances and ghosts.

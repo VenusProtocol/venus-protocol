@@ -73,3 +73,17 @@ rule protocolFeeGoesToPsrSatisfy(env e, address receiver, uint256 repay, uint256
     transferInUnderlyingFlashLoan(e, receiver, repay, totalFee, protocolFee);
     satisfy token.balanceOf(psr) > psrBal0;
 }
+
+/// SP-13 (debt check): the unpaid part of a flash loan opens debt only through `borrowAllowed`, so a borrower the
+/// Comptroller would reject (for example one with a shortfall) cannot be left with flash loan debt
+rule flashDebtNeedsBorrowAllowed(env e, address onBehalf, uint256 amount) {
+    require borrowAllowedG(onBehalf, amount) != 0;
+    flashLoanDebtPosition@withrevert(e, onBehalf, amount);
+    assert lastReverted;
+}
+
+rule flashDebtNeedsBorrowAllowedSatisfy(env e, address onBehalf, uint256 amount) {
+    require borrowAllowedG(onBehalf, amount) == 0;
+    flashLoanDebtPosition@withrevert(e, onBehalf, amount);
+    satisfy !lastReverted && amount > 0;
+}

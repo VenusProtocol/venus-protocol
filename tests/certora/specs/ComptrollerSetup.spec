@@ -6,8 +6,8 @@ import "OracleSummaries.spec";
  *
  * External calls and why each summary is safe (plan section 9: at least as permissive as the code):
  * - Access Control Manager: `isAllowedToCall(caller, sig)` is an arbitrary yes or no per caller. The string is not
- *   modelled, so a wrong string in the code is not caught here; every string was checked against its function
- *   signature by reading SetterFacet.sol and MarketFacet.sol.
+ *   modelled (CVL functions cannot take a string), so a wrong string in the code is not caught here;
+ *   `scripts/check_acl_strings.py` checks every string against its function signature.
  * - VToken views (balances, indexes, snapshots, `underlying`, `comptroller`, `isVToken`): any value; a view cannot
  *   write Comptroller storage.
  * - VToken flash loan calls, `mintBehalf`, Prime, the VAI vault and the flash loan receiver: NONDET, so they do not
@@ -48,7 +48,7 @@ methods {
     function _.admin() external => NONDET;
     function _._acceptImplementation() external => NONDET;
 
-    // ComptrollerLens and VAIController math
+    // ComptrollerLens and VAIController math, checked in ComptrollerLens.spec and VAIMintable.spec
     function _.liquidateCalculateSeizeTokens(address, address, address, uint256) external => NONDET;
     function _.liquidateCalculateSeizeTokens(address, address, address, address, uint256) external => NONDET;
     function _.liquidateVAICalculateSeizeTokens(address, address, uint256) external => NONDET;
