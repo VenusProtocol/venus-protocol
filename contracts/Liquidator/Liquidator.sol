@@ -78,6 +78,10 @@ contract Liquidator is Ownable2StepUpgradeable, ReentrancyGuardUpgradeable, Liqu
     /// @notice Emitted when reserves are reduced from liquidator contract to protocol share reserves
     event ProtocolLiquidationIncentiveTransferred(address indexed sender, address indexed token, uint256 reducedAmount);
 
+    /// @notice Emitted when forwarding the protocol's share to the protocol share reserve fails and the
+    ///         vToken is queued in pendingRedeem for a later retry
+    event ProtocolShareReserveTransferFailed(address indexed vToken);
+
     /* Errors */
 
     /// @notice Thrown if the liquidation is restricted and the liquidator is not in the allowedLiquidatorsByAccount mapping
@@ -113,6 +117,9 @@ contract Liquidator is Ownable2StepUpgradeable, ReentrancyGuardUpgradeable, Liqu
 
     /// @notice Thrown when vToken is not listed
     error MarketNotListed(address vToken);
+
+    /// @notice Thrown when a self-only function is called by any address other than the contract itself
+    error OnlyThisContract();
 
     using SafeERC20Upgradeable for IERC20Upgradeable;
 
@@ -313,18 +320,50 @@ contract Liquidator is Ownable2StepUpgradeable, ReentrancyGuardUpgradeable, Liqu
         for (uint256 index = range; index > 0; ) {
             address vToken = pendingRedeem[index - 1];
             uint256 vTokenBalance_ = IVToken(vToken).balanceOf(address(this));
-            if (_redeemUnderlying(vToken, vTokenBalance_)) {
-                if (vToken == address(vBnb)) {
-                    _reduceBnbReserves();
-                } else {
-                    _reduceVTokenReserves(vToken);
-                }
+
+            // Redeem the vTokens still held, if any. Skip when none are held so we never call redeem(0),
+            // which can revert while redeeming is paused and would otherwise block an already redeemed
+            // balance (queued by a previous failed protocol share reserve transfer) from being forwarded.
+            if (vTokenBalance_ > 0) {
+                _redeemUnderlying(vToken, vTokenBalance_);
+            }
+
+            // Forward whatever underlying (or BNB) the Liquidator already holds, independent of the redeem
+            // above. A failed transfer must not revert this retry, otherwise one blocked token would stop
+            // every liquidation that runs it. Keep the entry and retry on a later call.
+            bool forwarded;
+            try this.reduceReserveToProtocolShareReserve(vToken) {
+                forwarded = true;
+            } catch {
+                emit ProtocolShareReserveTransferFailed(vToken);
+            }
+
+            // The entry is done only once the transfer succeeded and no vTokens remain to redeem. While
+            // either vTokens or not-yet-forwarded underlying remain, keep it queued for a later retry.
+            if (forwarded && IVToken(vToken).balanceOf(address(this)) == 0) {
                 pendingRedeem[index - 1] = pendingRedeem[pendingRedeem.length - 1];
                 pendingRedeem.pop();
             }
+
             unchecked {
                 index--;
             }
+        }
+    }
+
+    /// @notice Forwards the redeemed reserves of a vToken to the protocol share reserve.
+    /// @dev Restricted to self-calls so the transfer can be wrapped in try/catch by this contract. It is not
+    ///      marked nonReentrant on purpose: it is invoked through an external self-call from within
+    ///      nonReentrant functions, so the guard would otherwise revert it.
+    /// @param vToken The vToken whose redeemed underlying (or BNB) should be forwarded
+    function reduceReserveToProtocolShareReserve(address vToken) external {
+        if (msg.sender != address(this)) {
+            revert OnlyThisContract();
+        }
+        if (vToken == address(vBnb)) {
+            _reduceBnbReserves();
+        } else {
+            _reduceVTokenReserves(vToken);
         }
     }
 
@@ -365,31 +404,40 @@ contract Liquidator is Ownable2StepUpgradeable, ReentrancyGuardUpgradeable, Liqu
         }
 
         if (ours > 0 && !_redeemUnderlying(address(vTokenCollateral), ours)) {
-            // Check if asset is already present in pendingRedeem array
-            uint256 index;
-            for (index; index < pendingRedeem.length; ) {
-                if (pendingRedeem[index] == address(vTokenCollateral)) {
-                    break;
-                }
-                unchecked {
-                    index++;
-                }
-            }
-            if (index == pendingRedeem.length) {
-                pendingRedeem.push(address(vTokenCollateral));
-            }
+            _addPendingRedeem(address(vTokenCollateral));
         } else {
-            if (address(vTokenCollateral) == address(vBnb)) {
-                _reduceBnbReserves();
-            } else {
-                _reduceVTokenReserves(address(vTokenCollateral));
+            // Forward the protocol's share to the protocol share reserve. A failed transfer (for example a
+            // frozen reserve address or a reverting reserve) must not revert the liquidation, otherwise it
+            // could lead to bad debt. Queue the vToken for a later retry instead.
+            try this.reduceReserveToProtocolShareReserve(address(vTokenCollateral)) {
+                // transfer succeeded, nothing pending
+            } catch {
+                _addPendingRedeem(address(vTokenCollateral));
+                emit ProtocolShareReserveTransferFailed(address(vTokenCollateral));
             }
         }
+    }
+
+    /// @dev Adds a vToken to the pendingRedeem array if it is not already present
+    function _addPendingRedeem(address vToken) private {
+        uint256 length = pendingRedeem.length;
+        for (uint256 index; index < length; ) {
+            if (pendingRedeem[index] == vToken) {
+                return;
+            }
+            unchecked {
+                index++;
+            }
+        }
+        pendingRedeem.push(vToken);
     }
 
     /// @dev Wraps BNB to wBNB and sends to protocol share reserve
     function _reduceBnbReserves() private {
         uint256 bnbBalance = address(this).balance;
+        if (bnbBalance == 0) {
+            return;
+        }
         IWBNB(wBNB).deposit{ value: bnbBalance }();
         IERC20Upgradeable(wBNB).safeTransfer(protocolShareReserve, bnbBalance);
         IProtocolShareReserve(protocolShareReserve).updateAssetsState(
@@ -417,6 +465,9 @@ contract Liquidator is Ownable2StepUpgradeable, ReentrancyGuardUpgradeable, Liqu
     function _reduceVTokenReserves(address vToken) private {
         address underlying = IVBep20(vToken).underlying();
         uint256 underlyingBalance = IERC20Upgradeable(underlying).balanceOf(address(this));
+        if (underlyingBalance == 0) {
+            return;
+        }
         IERC20Upgradeable(underlying).safeTransfer(protocolShareReserve, underlyingBalance);
         IProtocolShareReserve(protocolShareReserve).updateAssetsState(
             address(comptroller),

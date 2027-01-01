@@ -46,6 +46,7 @@ type LiquidatorFixture = {
   vBnb: FakeContract<MockVBNB>;
   accessControlManager: FakeContract<IAccessControlManagerV5>;
   collateralUnderlying: FakeContract<FaucetToken>;
+  protocolShareReserve: FakeContract<IProtocolShareReserve>;
 };
 
 async function deployLiquidator(): Promise<LiquidatorFixture> {
@@ -93,6 +94,7 @@ async function deployLiquidator(): Promise<LiquidatorFixture> {
     liquidator,
     accessControlManager,
     collateralUnderlying,
+    protocolShareReserve,
   };
 }
 
@@ -128,6 +130,7 @@ describe("Liquidator", () => {
   let accessControlManager: FakeContract<IAccessControlManagerV5>;
   let collateralUnderlying: FakeContract<FaucetToken>;
   let comptroller: FakeContract<ComptrollerMock>;
+  let protocolShareReserve: FakeContract<IProtocolShareReserve>;
 
   beforeEach(async () => {
     [liquidator, borrower] = await ethers.getSigners();
@@ -144,6 +147,7 @@ describe("Liquidator", () => {
       liquidator: liquidatorContract,
       accessControlManager,
       collateralUnderlying,
+      protocolShareReserve,
     } = contracts);
   });
 
@@ -361,6 +365,146 @@ describe("Liquidator", () => {
           treasuryDelta,
           liquidatorDelta,
         );
+    });
+  });
+
+  describe("protocol share reserve transfer failure handling", () => {
+    async function liquidate() {
+      return liquidatorContract.liquidateBorrow(
+        vTokenBorrowed.address,
+        borrower.address,
+        repayAmount,
+        vTokenCollateral.address,
+      );
+    }
+
+    it("does not revert the liquidation when the underlying transfer to the PSR fails, and queues the vToken", async () => {
+      // SafeERC20 reverts when transfer returns false; this happens inside the self-call and must be caught
+      collateralUnderlying.transfer.returns(false);
+
+      const tx = await liquidate();
+
+      await expect(tx).to.emit(liquidatorContract, "LiquidateBorrowedTokens");
+      await expect(tx)
+        .to.emit(liquidatorContract, "ProtocolShareReserveTransferFailed")
+        .withArgs(vTokenCollateral.address);
+      expect(await liquidatorContract.pendingRedeem(0)).to.equal(vTokenCollateral.address);
+    });
+
+    it("does not revert the liquidation when updateAssetsState on the PSR reverts, and queues the vToken", async () => {
+      protocolShareReserve.updateAssetsState.reverts();
+
+      const tx = await liquidate();
+
+      await expect(tx).to.emit(liquidatorContract, "LiquidateBorrowedTokens");
+      await expect(tx)
+        .to.emit(liquidatorContract, "ProtocolShareReserveTransferFailed")
+        .withArgs(vTokenCollateral.address);
+      expect(await liquidatorContract.pendingRedeem(0)).to.equal(vTokenCollateral.address);
+
+      protocolShareReserve.updateAssetsState.reset();
+    });
+
+    it("does not queue the same vToken twice across repeated failures", async () => {
+      collateralUnderlying.transfer.returns(false);
+
+      await liquidate();
+      await liquidate();
+
+      expect(await liquidatorContract.pendingRedeem(0)).to.equal(vTokenCollateral.address);
+      await expect(liquidatorContract.pendingRedeem(1)).to.be.reverted;
+    });
+
+    it("forwards the reserves and removes the entry when reduceReserves succeeds on retry", async () => {
+      await liquidatorContract.setPendingRedeemChunkLength(10);
+      collateralUnderlying.transfer.returns(false);
+      await liquidate();
+      expect(await liquidatorContract.pendingRedeem(0)).to.equal(vTokenCollateral.address);
+
+      // Reserves already redeemed to underlying; the retry only forwards them to the PSR
+      collateralUnderlying.transfer.returns(true);
+      vTokenCollateral.balanceOf.reset();
+      vTokenCollateral.balanceOf.returns(0);
+      vTokenCollateral.redeem.returns(0);
+
+      const tx = await liquidatorContract.reduceReserves();
+
+      await expect(tx).to.emit(liquidatorContract, "ProtocolLiquidationIncentiveTransferred");
+      await expect(liquidatorContract.pendingRedeem(0)).to.be.reverted;
+    });
+
+    it("forwards an already redeemed balance on retry even if redeeming would revert (no redeem(0))", async () => {
+      await liquidatorContract.setPendingRedeemChunkLength(10);
+
+      // Queue the vToken: the redeem during the liquidation succeeded, but the PSR transfer failed
+      collateralUnderlying.transfer.returns(false);
+      await liquidate();
+      expect(await liquidatorContract.pendingRedeem(0)).to.equal(vTokenCollateral.address);
+
+      // The underlying is already held and no vTokens remain. Make redeem revert to mimic a paused market:
+      // the retry must not call redeem and must still forward the held underlying once the PSR works again.
+      collateralUnderlying.transfer.returns(true);
+      vTokenCollateral.balanceOf.reset();
+      vTokenCollateral.balanceOf.returns(0);
+      vTokenCollateral.redeem.reset();
+      vTokenCollateral.redeem.reverts();
+
+      const tx = await liquidatorContract.reduceReserves();
+
+      await expect(tx).to.emit(liquidatorContract, "ProtocolLiquidationIncentiveTransferred");
+      await expect(liquidatorContract.pendingRedeem(0)).to.be.reverted; // entry popped
+      expect(vTokenCollateral.redeem).to.not.have.been.called;
+    });
+
+    it("does not revert a later liquidation of different collateral when a queued token stays stuck on the PSR", async () => {
+      await liquidatorContract.setPendingRedeemChunkLength(10);
+      await borrowedUnderlying.approve(liquidatorContract.address, repayAmount * 3n);
+
+      // First liquidation queues vTokenCollateral with a failing PSR transfer
+      collateralUnderlying.transfer.returns(false);
+      await liquidate();
+      expect(await liquidatorContract.pendingRedeem(0)).to.equal(vTokenCollateral.address);
+
+      // A different collateral whose own PSR transfer works
+      const otherCollateral = await smock.fake<VBep20Immutable>("VBep20Immutable");
+      const otherUnderlying = await smock.fake<FaucetToken>("FaucetToken");
+      otherUnderlying.balanceOf.returns(convertToUnit(1, 10));
+      otherUnderlying.transfer.returns(true);
+      otherCollateral.underlying.returns(otherUnderlying.address);
+      otherCollateral.transfer.returns(true);
+      otherCollateral.balanceOf.returnsAtCall(0, 999n);
+      otherCollateral.balanceOf.returnsAtCall(1, 999n + seizeTokens);
+
+      // The queued vTokenCollateral keeps failing; the retry loop runs inside this liquidation and must
+      // catch the failure so the new liquidation still succeeds, and must keep the stuck entry queued.
+      const tx = await liquidatorContract.liquidateBorrow(
+        vTokenBorrowed.address,
+        borrower.address,
+        repayAmount,
+        otherCollateral.address,
+      );
+
+      await expect(tx).to.emit(liquidatorContract, "LiquidateBorrowedTokens");
+      await expect(tx)
+        .to.emit(liquidatorContract, "ProtocolShareReserveTransferFailed")
+        .withArgs(vTokenCollateral.address);
+      expect(await liquidatorContract.pendingRedeem(0)).to.equal(vTokenCollateral.address);
+    });
+
+    it("does not queue the vToken when the protocol's share is zero", async () => {
+      await liquidatorContract.setTreasuryPercent(0);
+      collateralUnderlying.balanceOf.returns(0);
+
+      const tx = await liquidate();
+
+      await expect(tx).to.emit(liquidatorContract, "LiquidateBorrowedTokens");
+      await expect(liquidatorContract.pendingRedeem(0)).to.be.reverted;
+    });
+
+    it("reverts if reduceReserveToProtocolShareReserve is called by a non-self address", async () => {
+      await expect(
+        liquidatorContract.connect(borrower).reduceReserveToProtocolShareReserve(vTokenCollateral.address),
+      ).to.be.revertedWithCustomError(liquidatorContract, "OnlyThisContract");
     });
   });
 
