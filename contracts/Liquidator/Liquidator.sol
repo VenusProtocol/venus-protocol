@@ -320,17 +320,31 @@ contract Liquidator is Ownable2StepUpgradeable, ReentrancyGuardUpgradeable, Liqu
         for (uint256 index = range; index > 0; ) {
             address vToken = pendingRedeem[index - 1];
             uint256 vTokenBalance_ = IVToken(vToken).balanceOf(address(this));
-            if (_redeemUnderlying(vToken, vTokenBalance_)) {
-                // Forward the redeemed reserves to the protocol share reserve. A failed transfer must not
-                // revert here, otherwise one blocked token would stop this retry and every liquidation that
-                // runs it. Keep the entry and retry on a later call.
-                try this.reduceReserveToProtocolShareReserve(vToken) {
-                    pendingRedeem[index - 1] = pendingRedeem[pendingRedeem.length - 1];
-                    pendingRedeem.pop();
-                } catch {
-                    emit ProtocolShareReserveTransferFailed(vToken);
-                }
+
+            // Redeem the vTokens still held, if any. Skip when none are held so we never call redeem(0),
+            // which can revert while redeeming is paused and would otherwise block an already redeemed
+            // balance (queued by a previous failed protocol share reserve transfer) from being forwarded.
+            if (vTokenBalance_ > 0) {
+                _redeemUnderlying(vToken, vTokenBalance_);
             }
+
+            // Forward whatever underlying (or BNB) the Liquidator already holds, independent of the redeem
+            // above. A failed transfer must not revert this retry, otherwise one blocked token would stop
+            // every liquidation that runs it. Keep the entry and retry on a later call.
+            bool forwarded;
+            try this.reduceReserveToProtocolShareReserve(vToken) {
+                forwarded = true;
+            } catch {
+                emit ProtocolShareReserveTransferFailed(vToken);
+            }
+
+            // The entry is done only once the transfer succeeded and no vTokens remain to redeem. While
+            // either vTokens or not-yet-forwarded underlying remain, keep it queued for a later retry.
+            if (forwarded && IVToken(vToken).balanceOf(address(this)) == 0) {
+                pendingRedeem[index - 1] = pendingRedeem[pendingRedeem.length - 1];
+                pendingRedeem.pop();
+            }
+
             unchecked {
                 index--;
             }
